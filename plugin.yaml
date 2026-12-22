@@ -1,0 +1,11 @@
+name: hermes-vinterdal
+version: "0.1.0"
+description: "A Hermes Desktop theme: a small house on a frozen lake in pixel art, whose lamps, fire and northern lights show what Hermes and your machine are doing. Unofficial; not affiliated with Nous Research."
+author: Arts Bro
+manifest_version: 1
+kind: standalone
+requires_hermes: ">=1.0.6"
+provides_tools: []
+provides_hooks: []
+provides_middleware: []
+requires_env: []
