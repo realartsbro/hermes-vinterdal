@@ -52,7 +52,7 @@
 import { host, PALETTE_AREA, THEMES_AREA } from '@hermes/plugin-sdk'
 
 const NAME = 'vinterdal'
-const VERSION = '0.1.0'
+const VERSION = '0.1.1'
 
 /* ═════════════════════════ the scene (runs in a worker) ═════════════════════════ */
 function winterSky() {
@@ -3446,7 +3446,9 @@ function present() { seen = performance.now(); if (!snowing) { snowing = true; t
 function rest() {
   if (document.hidden) return
   const c = performance.now(), quiet = (c - seen) / 1000
-  if (snowing && !Q.has('awake') && quiet > (focused ? SNOW.lull : SNOW.lullAway)) { snowing = false; flying = []; tellSky(); save(); env.awake?.(false) }
+  // Half an hour a year nobody has to touch anything to see it: around midnight on New Year's Eve it stays up, and gets up again if it had dozed off.
+  const feast = !calm.matches && heaven().party >= 1; if (feast && !snowing) { snowing = true; tellSky(); if (drift.n) supply(0, true); env.awake?.(true) }
+  if (snowing && !feast && !Q.has('awake') && quiet > (focused ? SNOW.lull : SNOW.lullAway)) { snowing = false; flying = []; tellSky(); save(); env.awake?.(false) }
   if ((devicePixelRatio || 1) !== ratio) size()
   if (!(beat++ % 3)) look()
   if (raf) return
