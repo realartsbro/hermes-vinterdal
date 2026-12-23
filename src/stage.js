@@ -21,12 +21,13 @@ function winterStage_(env, undo) {
   const root = document.documentElement, calm = matchMedia('(prefers-reduced-motion: reduce)')
   const on = (target, type, f, how) => { target.addEventListener(type, f, how); undo.push(() => target.removeEventListener(type, f, how)) }
   let sky = null, skyCost = null, room = PLACE.prints.length, cellPx = 3, gone = false, worker = null, back = null
-  const heard = m => { if (m.stands) requestAnimationFrame(() => requestAnimationFrame(() => { if (back) back.style.opacity = '' })); if (m.cost) skyCost = m.cost; if (m.crown !== undefined && !Q.has('crown')) try { env.store.set('crown', [m.crown, Date.now()]) } catch {} if (m.prints) room = m.prints; if (m.cell) { cellPx = m.cell; dirty = true } if (m.error) env.log?.(m.error); if (m.lost && !gone) env.lost?.('the scene lost its graphics context'); env.heard?.(m) }
+  const heard = m => { if (m.stands) requestAnimationFrame(() => requestAnimationFrame(() => { if (back) back.style.opacity = '' })); if (m.cost) skyCost = m.cost; if (m.crown !== undefined && !Q.has('crown')) try { env.store.set('crown', [m.crown, Date.now()]) } catch {} if (m.busy !== undefined) busy = m.busy; if (m.saga) try { env.store.set('saga', m.saga) } catch {} if (m.prints) room = m.prints; if (m.cell) { cellPx = m.cell; dirty = true } if (m.error) env.log?.(m.error); if (m.lost && !gone) env.lost?.('the scene lost its graphics context'); env.heard?.(m) }
 
   async function startSky() {
     const bytes = Uint8Array.from(atob(env.art), c => c.charCodeAt(0)), draw = () => createImageBitmap(new Blob([bytes], { type: 'image/png' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
     let crown = 0; try { const [v, at_] = env.store.get('crown') || [0, 0]; crown = clamp(v - (Date.now() - at_) / 144e5, 0, 1) } catch {} if (Q.has('crown')) crown = +Q.get('crown')      // how much lay on posts and rails last time, less what the hours took
-    const cfg = { crown, ...SNOW, wind: 7, epoch, still: Q.has('still') || calm.matches, again: !!env.again, ...PLACE }      // again: put up anew in the middle of the day, so nobody paints
+    let saga = null; try { saga = env.store.get('saga') } catch {}      // what the snowman has been through, and which stories were on last
+    const cfg = { crown, saga, ...SNOW, wind: 7, epoch, still: Q.has('still') || calm.matches, again: !!env.again, ...PLACE }      // again: put up anew in the middle of the day, so nobody paints
     back = document.createElement('div'); back.className = 'winter-scene'; back.setAttribute('aria-hidden', 'true'); back.style.cssText = 'position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:0' + (env.again ? ';transition:opacity .9s ease-out' : '')      // an empty canvas is black, so it is shown once something stands on it
     const sheet = () => { const c = document.createElement('canvas'); c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%'; back.replaceChildren(c); return c }
     worker = Q.has('page') ? null : await hire()
@@ -396,7 +397,7 @@ const release = (e, drop) => {
   hold(false); wake()
 }
 on(window, 'pointerup', e => release(e), true); on(window, 'pointercancel', e => release(e, true), true)
-on(window, 'input', e => { present(); if (box?.contains(e.target)) tremble(e.target) }, true)
+on(window, 'input', e => { present(); if (box?.contains(e.target)) tremble(e.target); if (!state.talk && !draft) look() }, true)
 on(window, 'keydown', () => present(), { capture: true, passive: true }); on(window, 'wheel', () => present(), { capture: true, passive: true })
 
 /* ── painting the drift ── */
@@ -495,10 +496,12 @@ function place() {
   area = { x, y, w, h }; front.width = Math.round(w * dpr); front.height = Math.round(h * dpr)
   Object.assign(front.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px', zIndex: env.layer || 5 }); dirty = true
 }
+let tint = 1, tintAt = 0
 function paint() {
   dirty = false; front.style.visibility = drift.n ? 'visible' : 'hidden'; if (!drift.n) { wasLoose = false; return } place()
   const { n, h, drop } = drift; if (row.length !== n * 4) { row = new Float32Array(n * 4); half_ = new Float32Array(n); soft_ = new Float32Array(n) }
   const d = row, t_ = performance.now(), k_ = 1 - Math.exp(-Math.min(120, t_ - shownAt) / 60); shownAt = t_
+  { const to = (state.talk || draft) && state.dark ? .4 : 1; tint += (to - tint) * (1 - Math.exp(-Math.min(400, t_ - tintAt) / 300)); tintAt = t_; if (Math.abs(to - tint) > .01) { dirty = true; awake = Math.max(awake, 3) } else tint = to }
   if (shown.length !== n) shown = Float32Array.from(h); let off = 0; for (let i = 0; i < n; i++) { const e = h[i] - shown[i]; shown[i] = Math.abs(e) < .03 ? h[i] : shown[i] + e * k_; off = Math.max(off, Math.abs(h[i] - shown[i])) }
   // Light falls on a calmer shape than the hand makes: blurred over a few cells and slower. Read from the live one, whole columns would change
   // their tone with every nudge and change it back again.
@@ -512,7 +515,7 @@ function paint() {
   const ax = drift.x - area.x, ay = drift.y - area.y
   fg.uniform4f(U(pd, 'uQuad'), ax - 4, Math.max(0, ay - RISE), ax + n + 4, ay + drift.r + 12)
   fg.uniform2f(U(pd, 'uView'), area.w, area.h); fg.uniform2f(U(pd, 'uAt'), ax, ay)
-  fg.uniform1f(U(pd, 'uN'), n); fg.uniform1f(U(pd, 'uDpr'), dpr); fg.uniform1f(U(pd, 'uWork'), glow * (state.dark ? 1 : .35)); fg.uniform1f(U(pd, 'uSeed'), drift.seed % 97); fg.uniform1f(U(pd, 'uDim'), state.talk && state.dark ? .4 : 1)
+  fg.uniform1f(U(pd, 'uN'), n); fg.uniform1f(U(pd, 'uDpr'), dpr); fg.uniform1f(U(pd, 'uWork'), glow * (state.dark ? 1 : .35)); fg.uniform1f(U(pd, 'uSeed'), drift.seed % 97); fg.uniform1f(U(pd, 'uDim'), tint)
   const sky_ = heaven(), tones = RAMPS(sky_.alt, sky_.eve).land, tone5 = [tones[5], tones[7], tones[9], tones[11], tones[13]].flat(), tone7 = (state.dark ? [4, 6, 7, 9, 10, 11, 13] : [5, 7, 8, 9, 11, 12, 14]).map(i => tones[i]).flat()
   fg.uniform1f(U(pd, 'uSide'), sky_.side); fg.uniform1f(U(pd, 'uOld'), clamp((drift.age - 70) / 70, 0, 1)); fg.uniform1f(U(pd, 'uTime'), now() % 1000)
   for (const p of [pd, pb]) { fg.useProgram(p); fg.uniform3fv(U(p, 'uTone'), p === pd ? tone7 : tone5); fg.uniform1f(U(p, 'uCell'), cellPx); fg.uniform2f(U(p, 'uArea'), area.x, area.y) }
@@ -528,17 +531,19 @@ function paint() {
 }
 
 /* ── where the box is. It moves: a longer draft, another chat, a panel that opens ── */
-let box = null, sides = [0, 0], words = null
+let box = null, sides = [0, 0], words = null, draft = false, wrote = -1e9      // draft: something stands in the box of a chat that is still empty
 const watch = new ResizeObserver(() => look()); undo.push(() => watch.disconnect())
 function look() {
   if (gone) return
   const was = box, talk = state.talk, w = sides.join(); let found = enabled ? env.box(ball?.held && !state.page ? box : null) : null      // the hand's own layer lies over the box while it holds a ball
   const page = state.page; if (env.talk) state.talk = env.talk(); if (env.page) state.page = env.page(); sides = env.sides()
+  const began = draft, c_ = performance.now(); if (!state.talk && env.draft?.()) wrote = c_
+  draft = !state.talk && c_ - wrote < (state.work ? 15000 : 2600)      // the light stays down until the message has reached the conversation; a draft wiped out lets it come back after a moment
   const said = String(words); words = !state.talk && env.words ? env.words() : null
   if (found?.el !== was) { if (was) watch.unobserve(was); box = found?.el || null; if (box) watch.observe(box) }
   if (found && found.rect.width < 60) found = null
   if (found) follow(found); else if (drift.n) { save(); drift.n = 0; drift.h = null; flying = []; loose = []; waves = []; gust = null; awake = 0; ball = null; hold(false); sky?.('land', new Float32Array(0)); dirty = true }
-  if (talk !== state.talk || page !== state.page || w !== sides.join() || said !== String(words) || !!was !== !!box) { tellSky(); dirty = true; wake() }
+  if (talk !== state.talk || began !== draft || page !== state.page || w !== sides.join() || said !== String(words) || !!was !== !!box) { tellSky(); dirty = true; wake() }
 }
 function follow({ rect, radius }) {
   const { x, y, w, n } = drift, dx = rect.left - x, dy = rect.top - y; if (n && !dx && !dy && rect.width === w && radius === drift.r) return
@@ -604,14 +609,15 @@ const forecast = () => {
 }
 const overcast = () => { if (Q.has('cloud')) return {}; const c = heaven().cloud, m = MOODS[chosen || forecast()].thick; return { cloud: m === 0 ? Math.min(c, .22) : Math.max(c, Math.min(.9, .30 + m)) } }
 const airNow = () => { mood = chosen || forecast(); return MOODS[mood] }
-const tellSky = () => sky?.('set', { dim: !state.talk ? 1 : state.page ? (state.dark ? .27 : .16) : state.dark ? .40 : .34, fall: snowing && enabled ? (state.page ? .5 : 1) : 0, run: snowing ? 1 : 0, talk: state.talk ? 1 : 0, pace: state.gpu > .85 ? .5 : 1, work: state.work ? 1 : 0, ...heaven(), ...overcast(), air: airNow(), hurry: performance.now() < hurryTill ? 1 : 0, load: state.cpu, lit: Math.min(25, state.subs), fire: state.gpu, steps: state.steps, fox: state.fox, left: sides[0], right: sides[1], floor: H ? 1 - 132 / H : .85, words, pale: state.dark ? 0 : 1, veil: state.veil })
+const tellSky = () => sky?.('set', { dim: !state.talk && !draft ? 1 : state.page ? (state.dark ? .27 : .16) : state.dark ? .40 : .34, fall: snowing && enabled ? (state.page ? .5 : 1) : 0, run: snowing ? 1 : 0, talk: state.talk ? 1 : 0, pace: state.gpu > .85 ? .5 : 1, work: state.work ? 1 : 0, ...heaven(), ...overcast(), air: airNow(), hurry: performance.now() < hurryTill ? 1 : 0, load: state.cpu, lit: Math.min(25, state.subs), fire: state.gpu, steps: state.steps, fox: state.fox, left: sides[0], right: sides[1], floor: H ? 1 - 132 / H : .85, words, pale: state.dark ? 0 : 1, veil: state.veil })
 function present() { seen = performance.now(); if (!snowing) { snowing = true; tellSky(); if (drift.n) supply(0, true); env.awake?.(true) } }
+let busy = false      // somebody is on his way out there: he may finish before the scene takes its rest
 function rest() {
   if (document.hidden) return
   const c = performance.now(), quiet = (c - seen) / 1000
   // Half an hour a year nobody has to touch anything to see it: around midnight on New Year's Eve it stays up, and gets up again if it had dozed off.
   const feast = !calm.matches && heaven().party >= 1; if (feast && !snowing) { snowing = true; tellSky(); if (drift.n) supply(0, true); env.awake?.(true) }
-  if (snowing && !feast && !Q.has('awake') && quiet > (focused ? SNOW.lull : SNOW.lullAway)) { snowing = false; flying = []; tellSky(); save(); env.awake?.(false) }
+  if (snowing && !feast && !Q.has('awake') && quiet > (focused ? SNOW.lull : SNOW.lullAway) + (busy ? 240 : 0)) { snowing = false; flying = []; tellSky(); save(); env.awake?.(false) }
   if ((devicePixelRatio || 1) !== ratio) size()
   if (!(beat++ % 3)) look()
   if (raf) return

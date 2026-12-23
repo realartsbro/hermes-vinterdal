@@ -64,7 +64,8 @@ const VERSION = '@@VERSION@@'
 const T = `:root:is([data-hermes-theme="${NAME}"], [data-hermes-theme^="${NAME}-accent-"])`
 const mine = name => name === NAME || name.startsWith(`${NAME}-accent-`)
 const root = document.documentElement
-const SURFACE = '[data-slot="composer-surface"]', DOCK = '[data-slot="composer-dock"]', TRAY = '[data-slot="composer-status-stack"] > div', EMPTY = '[data-slot="aui_intro"], [data-chat-landing="true"]'
+const SURFACE = '[data-slot="composer-surface"]', DOCK = '[data-slot="composer-dock"]', TRAY = '[data-slot="composer-status-stack"] > div', FIELD = '[data-slot="composer-rich-input"]'
+const BARE = '[data-slot="aui_intro"], [data-chat-empty-host]', SAID = '[data-slot="aui_turn-pair"], [data-slot="aui_message-group"], [data-slot="aui_user-message-root"], [data-slot="aui_assistant-message-root"], [data-slot="aui_system-message-root"]'
 
 // The snow lies on the message box, or on the tray of tasks when one is open above it.
 function ledge(el) {
@@ -90,6 +91,19 @@ function sides() {
   if (r && r.width > 200) lastSides = [Math.max(0, r.left / innerWidth), Math.max(0, 1 - r.right / innerWidth)].map(v => Math.round(v * 1000) / 1000)
   return lastSides
 }
+// Is there a conversation to read? A chat without a message is empty, whether Hermes greets in it or not. While an old one is still loading the light stays as it was.
+let talking = true, unsure = 0
+const seenAt = el => el.offsetWidth > 119 && el.checkVisibility({ visibilityProperty: true })
+function talk() {
+  if (root.hasAttribute('data-route-covered')) return true
+  const all = [...document.querySelectorAll('[data-chat-surface]')].filter(seenAt); let open = 0
+  if (!all.length || all.some(e => e.querySelector(SAID))) { unsure = 0; return talking = true }
+  for (const e of all) if (e.dataset.chatLanding !== 'true' && (e.hasAttribute('data-chat-empty-owned') || !e.querySelector(BARE))) open++
+  if (!open) { unsure = 0; return talking = false }
+  unsure ||= performance.now(); if (performance.now() - unsure > (/^#?\/?$/.test(location.hash) ? 200 : 1500) && all.every(e => e.querySelector(SURFACE) && !e.hasAttribute('data-chat-empty-owned') && !e.querySelector('[role="status"] [role="presentation"]'))) talking = false
+  return talking
+}
+const draft = () => [...document.querySelectorAll(FIELD)].some(e => /[^\s\u200b\ufeff]/.test(e.textContent) && seenAt(e))
 // where the greeting of an empty chat stands
 function words() {
   raise()
@@ -161,7 +175,7 @@ function weather(ctx) {
     jot('start')
     try {
       const mine_ = winterStage({
-        sky: winterSky(), module: String(winterSky), art: ART, layer: 45, again: mended, box, sides, words, caret, talk: () => document.querySelector(EMPTY) === null || root.hasAttribute('data-route-covered'), page: () => root.hasAttribute('data-route-covered'),
+        sky: winterSky(), module: String(winterSky), art: ART, layer: 45, again: mended, box, sides, words, caret, talk, draft, page: () => root.hasAttribute('data-route-covered'),
         store: { get: k => ctx.storage.get(k, null), set: (k, v) => ctx.storage.set(k, v) }, log: jot, awake: on => { awake = on; pollAt = 0 }, lost: (why, wish) => { jot(why); if (stage === mine_) restart(wish) }, heard: m => { if (m.stands) jot('the scene stands'); if (m.roof) { roof = m.roof; raise() } },
         state: { ...seen, dark: dark(), veil: ground(), snow: ctx.storage.get('snow', true) !== false }
       })

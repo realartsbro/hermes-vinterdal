@@ -5,7 +5,10 @@ function skyCore(canvas, cfg, tell) {
   const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, powerPreference: 'low-power' })
   if (!gl) return null
   let over = false; canvas.addEventListener('webglcontextlost', () => { if (over) return; over = true; cfg.held = true; halt(); tell({ lost: true }) })
-  const now = () => (performance.timeOrigin + performance.now() - cfg.epoch) / 1000
+  const raw = () => (performance.timeOrigin + performance.now() - cfg.epoch) / 1000
+  // The clock of the scene stands still while no picture is drawn, so whoever was on his way goes on from where he stood.
+  const pause = { away: 0, at: null, beat: raw(), long: false }, now = () => (pause.at ?? raw()) - pause.away
+  const goOn = () => { const r = raw(), gap = r - (pause.at ?? pause.beat); if (pause.at !== null || gap > 1.5) { pause.away += Math.max(0, gap - .03); pause.long ||= gap > 7200 } pause.at = null; pause.beat = r }
   const AW = 960, AH = 420, HEARTH = [574, 311], ANCHOR = 632, ROOF = 218, LAMPS = 352      // the drawing, and what must stay in view: the chimney below the greeting, the lamps above the message box
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v, rand = (a, b) => a + Math.random() * (b - a), mixf = (a, b, t) => a + (b - a) * t, smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t) }
 
@@ -20,7 +23,15 @@ function skyCore(canvas, cfg, tell) {
   const bounds = cells => { let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; for (const c of cells) { x0 = Math.min(x0, c[0]); y0 = Math.min(y0, c[1]); x1 = Math.max(x1, c[0]); y1 = Math.max(y1, c[1]) } return [Math.max(0, x0), Math.max(0, y0), Math.min(AW - 1, x1), Math.min(AH - 1, y1)] }
   const wipe = ([x0, y0, x1, y1]) => { for (let y = y0; y <= y1; y++) for (let s = 0; s < 2; s++) { const i = at(x0, y); art[s].set(worn[s].subarray(i, at(x1, y) + 4), i) } }
   const on = {}                                                                 // who is standing where right now
-  const put = (name, cells) => { const had = on[name]; if (had) { wipe(had.box); dirt.push(had.box) } delete on[name]; if (cells?.length) { const box = bounds(cells); write(art, cells); on[name] = { cells, box }; dirt.push(box) } for (const k in on) if (k !== name && had && hits(on[k].box, had.box)) write(art, on[k].cells) }
+  const RANK = { world: -1, man: 1, rest: 2, tale: 3 }                                      // drawn over whoever lives here, in this order
+  const put = (name, cells) => {
+    const had = on[name]; if (had) { wipe(had.box); dirt.push(had.box) } delete on[name]; let now_ = null
+    if (cells?.length) { const box = bounds(cells); now_ = on[name] = { cells, box }; dirt.push(box) }
+    const own = RANK[name] || 0, met = Object.keys(on).filter(k => k !== name && (had && hits(on[k].box, had.box) || now_ && (RANK[k] || 0) !== own && hits(on[k].box, now_.box))).sort((a, b) => (RANK[a] || 0) - (RANK[b] || 0))
+    for (const k of met) if ((RANK[k] || 0) < own) write(art, on[k].cells)
+    if (now_) write(art, now_.cells)
+    for (const k of met) if ((RANK[k] || 0) >= own) write(art, on[k].cells)
+  }
   const hits = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
 
   const FULL = `#version 300 es
@@ -68,9 +79,9 @@ function skyCore(canvas, cfg, tell) {
   }`
   const LAST = `#version 300 es
   precision highp float; precision highp int;
-  uniform sampler2D uTex; uniform float uCell, uDim, uPale, uBar; uniform ivec2 uGrid; uniform float uHigh; uniform vec3 uVeil; out vec4 o;
+  uniform sampler2D uTex; uniform float uCell, uDim, uEmber, uPale, uBar; uniform ivec2 uGrid; uniform float uHigh; uniform vec3 uVeil; out vec4 o;
   void main() { ivec2 c = ivec2(int(gl_FragCoord.x / uCell), int((uHigh - gl_FragCoord.y) / uCell)); vec3 v = texelFetch(uTex, ivec2(min(c.x, uGrid.x - 1), uGrid.y - 1 - min(c.y, uGrid.y - 1)), 0).rgb; float ember = clamp((v.r - v.b) * 1.7 - .25, 0., 1.); 
-    float y = float(c.y) / float(uGrid.y), d = uDim, text_ = step(uDim, .9), L = dot(v, vec3(.2126, .7152, .0722));
+    float y = float(c.y) / float(uGrid.y), d = mix(uDim, uEmber, ember), text_ = pow(clamp((1. - d) / .6, 0., 1.), 1.8), L = dot(v, vec3(.2126, .7152, .0722));
     if (uPale > .5) d *= mix(1., mix(.58, 1., smoothstep(.10, .62, L)), text_); d = min(1., d * (1. + .42 * ember)); if (uPale > .5) { float X = float(c.x), Y = float(c.y), edge = Y + 5. * sin(X * .0113 + Y * .16) + 3. * sin(X * .0271 - Y * .23 + 2.) + 1.4 * sin(X * .067 + Y * .31); d *= 1. - floor((1. - smoothstep(.35, 2.1, edge / uBar)) * 5. + .5) / 5. * .34; }      // the names in the title bar: a light veil, in steps like the sky
     vec3 w = mix(uVeil, v, d); if (uPale < .5) { float s = 1. / (1. + text_ * 4.2 * max(0., dot(w, vec3(.2126, .7152, .0722)) - .10)); w *= s * mix(vec3(1.), mix(vec3(.70, .95, 1.42), vec3(1.), s), 1. - ember); }      // what is held back turns blue, not brown
     o = vec4(w, 1.); }`      // behind words the picture steps back, its brightest spots most of all; below the last line it returns; what glows always keeps a little more
@@ -143,8 +154,9 @@ function skyCore(canvas, cfg, tell) {
   const flying = []
   // Whoever comes by now and then: GUESTS.push({ step(t, dt) {}, dots(t, out) {} }). PLAY[name] = t => {} calls one of them at once.
   const GUESTS = [], PLAY = {}
+  const tale = { on: null, away: [], ask: null, lift: 0 }      // the story that is on, and who has left his usual place to be in it
   // One thing at a time. Whoever wants to be looked at asks first, and afterwards the lake is left alone for a while.
-  const quiet = { till: 0 }, may = (t, secs, rest = 45) => { if (t < quiet.till) return false; quiet.till = t + secs + rest; return true }
+  const quiet = { till: 0 }, may = (t, secs, rest = 45) => { if (t < quiet.till) return false; quiet.act = t + secs; quiet.till = t + secs + rest; return true }
   // Over there they light their lamps one by one at dusk and put them out one by one. The last one is always the same window.
   const EVENING = [[0, .30], [1.6, .10], [5, .10], [6.6, .50], [8.2, .50], [9, 0], [15.2, 0], [17.4, .85], [21.4, .85], [22.4, .58], [24, .30]]
   const lateOf = h => h > 12 ? clamp((h - 23.2) / 1.8, 0, 1) : h < 4.6 ? clamp((h + .8) / 1.8, 0, 1) : clamp((6.2 - h) / 1.6, 0, 1)      // how far the house has gone to bed
@@ -246,7 +258,8 @@ const homes = () => { if (ramp.day > .5) return 0; const h = clamp(want.hour, 0,
     ...['in', 'in2', 'in', 'in2', 'in', 'in2', 'in'].map((pose, i) => step_(pose, i ? .17 : .5)), step_('crouchS', .35, { start: f => SPRAY(f.at + 6, f.y - 3, 12, .6) }), step_('snout', 1.7),
     ...[1, 0, 1, 0, 1].map((dx, i) => step_(i < 3 ? 'snout' : 'stand', .08, { dx, start: f => SPRAY(f.at + 11, f.y - 11, 4, .4) })), step_('stand', .7), ...ROUND(), step_('walk', 0, { to: cfg.den[0] }), step_('stand', .4) ] }
   const foxy = (t, dt) => {
-    const f = life.fox; if (!want.fox) { f.todo = null; show('fox', ''); show('dent', ''); return }
+    const f = life.fox; if (tale.away.includes('fox')) { f.todo = null; show('fox', ''); show('dent', ''); return }
+    if (!want.fox) { f.todo = null; show('fox', ''); show('dent', ''); return }
     f.warm = live.fire > (f.warm ? .05 : .10)
     if (!f.todo) Object.assign(f, { todo: [], now: null, dent: null, at: cfg.den[0], y: cfg.den[1], left: cfg.den[0] > FIRE_X, lies: f.warm, next: t + rand(6, 20), hunt: t + rand(1200, 2400), rise: t + rand(240, 600) })
     const more = want.lit > life.was, less = want.lit < life.was; life.was = want.lit
@@ -279,6 +292,7 @@ const homes = () => { if (ramp.day > .5) return 0; const h = clamp(want.hour, 0,
   const HOP = [[8, .10], [5, .09], [2, .09], [-1, .16], [1, .10]].map(([dy, secs]) => step_('hop', secs, { dy }))
   const cat_ = t => {
     const c = life.cat, idle = !c.now && !c.todo.length
+    if (tale.away.includes('cat')) { c.in = false; c.todo = []; c.now = null; c.until = t + 40; show('cat', ''); return }
     if (live.lamp < .6) { c.in = false; c.todo = []; c.now = null; show('cat', ''); return }
     if (idle && (t > c.until && (c.in || life.pass.x < 0) || c.call === 'cat')) { c.in = !c.in; c.call = ''; c.until = t + (c.in ? rand(70, 240) : rand(30, 110)); c.next = t + rand(6, 16); c.todo = c.in ? [...HOP] : HOP.slice().reverse().slice(1) }
     else if (idle && c.in && (t > c.next || c.call)) { const r = c.call === 'flake' ? 0 : c.call === 'wash' ? 1 : Math.random(); c.next = t + rand(14, 40); c.call = ''
@@ -384,7 +398,7 @@ const homes = () => { if (ramp.day > .5) return 0; const h = clamp(want.hour, 0,
   const flames = out => {
     const X = HEARTH[0] - ox - 12, Y = HEARTH[1] + 4 - oy - FH
     if (live.lamp < .05) return
-    for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) { const h = heatmap[y * FW + x]; if (h < .18 || pit[y * FW + x] === 1) continue; let i = 0; while (i < 4 && h >= FLAME[i + 1][0]) i++; out.push([X + x, Y + y, 1, ...FLAME[i][1], i ? 1 : .8]) }
+    for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) { const h = heatmap[y * FW + x]; if (h < .18 || pit[y * FW + x] === 1 || tale.on?.folk.cells.has((Y + y + oy) * AW + X + x + ox)) continue; let i = 0; while (i < 4 && h >= FLAME[i + 1][0]) i++; out.push([X + x, Y + y, 1, ...FLAME[i][1], i ? 1 : .8]) }
     for (const s of sparks) { const l = 1 - s.age / s.life; if (l > .25 || Math.sin(s.age * 23) > 0) out.push([HEARTH[0] - ox + s.x, HEARTH[1] - 2 - oy + s.y, 1, 1, .42 + .4 * l, .12 + .35 * l, live.lamp * (l > .4 ? 1 : .6)]) }
   }
 
@@ -635,6 +649,247 @@ const homes = () => { if (ramp.day > .5) return 0; const h = clamp(want.hour, 0,
     PLAY.moose = t => { m.shown = !m.shown; come(t, m.shown) }
   }
 
+  /* ── two mountain hares, on a clear evening, and sooner when the moon is full: one wide curve over the ice, once round each other, then they sit and look at the night ── */
+  {
+    // left of the jetty where there is room for it, in a narrower window between its first two posts, in a narrow one on the ice right behind it
+    const WIDE = [[159, 357], [217, 345], [265, 336], [289, 330], [265, 325], [223, 329], [191, 340], [193, 351], [211, 354]], CLOSE = [[238, 354], [276, 344], [303, 335], [320, 330], [303, 324], [278, 327], [265, 335], [272, 346], [289, 350]], NEAR = [[288, 345], [314, 338], [342, 334], [362, 335], [368, 339], [357, 343], [343, 344], [332, 345]]
+    const h = { mode: '', next: null, way: null, s: 0, v: 0, u: 0, pace: 21, stay: 0, ear: 0, lean: 0, feet: null }, track = { cells: new Map(), age: 0, key: '', dots: [] }
+    const rope_ = new Set(), free = (x, y) => { const w = what(x, y); return (w === 7 || w === 8 || w === 9 || (w === 0 && y < 341)) && !rope_.has(y * AW + x) }      // the posts, the snow on them and the rope are nearer than the hares
+    const DRAWN = {}; for (const name in HARE) { const rows = HARE[name].replace(/^\n/, '').split('\n'), wide = rows[0].length, half = wide >> 1; DRAWN[name] = [0, 1].map(flip => rows.flatMap((r, j) => [...r].flatMap((c, i) => c === '.' ? [] : [[(flip ? wide - 1 - i : i) - half, j + 1 - rows.length, c]]))) }
+    const ROUND_ = [['side', 0], ['quarter', 0], ['front', 0], ['quarter', 1], ['side', 1], ['away', 1], ['back', 0], ['away', 0]], facing = deg => ROUND_[Math.round((deg % 360 + 360) % 360 / 45) % 8]      // 0 looks right, 90 at us, 180 left, 270 away from us
+    const soft = v => smooth(0, 1, v)
+    // a smooth line through a few points, walked evenly; a cell into the depth is twice as far as one along the shore
+    const line = pts => {
+      const p = [[2 * pts[0][0] - pts[1][0], 2 * pts[0][1] - pts[1][1]], ...pts, [2 * pts.at(-1)[0] - pts.at(-2)[0], 2 * pts.at(-1)[1] - pts.at(-2)[1]]], out = [[...pts[0], 0]]; let from = 0
+      for (let i = 1; i < p.length - 2; i++) { for (let n = 1; n <= 40; n++) { const q = n / 40, [x, y] = [0, 1].map(d => .5 * (2 * p[i][d] + (p[i + 1][d] - p[i - 1][d]) * q + (2 * p[i - 1][d] - 5 * p[i][d] + 4 * p[i + 1][d] - p[i + 2][d]) * q * q + (3 * p[i][d] - p[i - 1][d] - 3 * p[i + 1][d] + p[i + 2][d]) * q ** 3)), l = out.at(-1); out.push([x, y, l[2] + Math.hypot(x - l[0], 2 * (y - l[1]))]) } if (i === 1) from = out.at(-1)[2] }
+      return { out, from, long: out.at(-1)[2], i: 0, at(s) { while (this.i < out.length - 2 && out[this.i + 1][2] < s) this.i++; const a = out[this.i], b = out[this.i + 1], q = clamp((s - a[2]) / (b[2] - a[2] || 1), 0, 1); return [mixf(a[0], b[0], q), mixf(a[1], b[1], q)] } }
+    }
+    const place = () => { const left = ox + live.left * cols, by = clamp(left - 177, 0, 38); return !seen(345) ? null : left <= 215 ? WIDE.map(([x, y]) => [x + by, y]) : left <= 249 ? CLOSE : left <= 310 ? NEAR : null }
+    const full = () => (.5 - .5 * Math.cos(want.moon[2] * 6.28318)) * want.moon[3]
+    const come = pts => { h.pace = pts === NEAR ? 13 : pts === CLOSE ? 17 : 21; h.way = line([[Math.min(ox + live.left * cols - 16, pts[0][0] - 24), pts[0][1] + 5], ...pts]); h.seat = pts.at(-1); Object.assign(h, { mode: 'in', s: 0, v: h.pace, u: 0, feet: null, stay: rand(80, 170), ear: rand(6, 9), lean: rand(4, 7) }); track.cells.clear(); track.age = 0 }
+    const leave = () => { const [x, y] = h.seat; h.way = line([[x, y], [x - 16, y + 4], [x - 44, y + 6], [Math.min(ox - 28, x - 76), y + 7]]); Object.assign(h, { mode: 'out', s: 0, v: 0, u: 0, feet: null }) }
+    // where the two of them are and which way each looks: [x, y, degrees]; a is on the right when they sit down, b on the left
+    const pair = () => {
+      const [x, y] = h.mode === 'sit' ? h.seat : h.way.at(h.s), g = h.mode === 'in' ? clamp((h.s - h.way.from) / (h.way.long - h.way.from), 0, 1) : 1, turn = 360 * soft((g - .28) / .62), rad = turn * .0174533
+      const r = h.mode === 'in' ? 5.1 : h.mode === 'sit' ? 5.1 - .6 * soft((h.u - 2.7) / .9) : 4.5 + .9 * soft((h.u - 1.4) / 1), dx = r * Math.cos(rad), dy = r * .38 * Math.sin(rad), back = 1.4 * (1 - soft((g - .07) / .14))
+      let a = 180 * soft((g - .14) / .12) + turn, b = turn; if (h.mode !== 'in') { const w = h.mode === 'sit' ? soft((h.u - .3) / 1.3) : 1 - soft((h.u - 1.5) / 1.1); a = 180 + 90 * w; b = h.mode === 'sit' ? 360 - 90 * w : a }
+      return { g, a: [x + dx, y + dy, a], b: [x - dx, y - dy - back, b] }
+    }
+    const pose = (who, deg, g) => {
+      const u = h.u, late = who === 'a' ? .55 : 0
+      if (h.mode === 'sit' && u > 1.9 + late) return [u < 2.35 + late ? 'crouch' : who === 'b' && u > h.lean ? 'lean' : who === 'a' && (u > h.ear && u < h.ear + .18 || u > h.ear + .38 && u < h.ear + .52) ? 'ear' : 'sit', who === 'b' && u > h.lean ? 1 : 0]
+      if (h.mode === 'out' && u < 1.1 + late / 2) return [u < .7 + late / 2 ? (who === 'a' && u > .3 && u < .5 ? 'ear' : 'sit') : 'crouch', 0]
+      const [name, flip] = facing(deg), beat = ((h.u - late) % 2.4 + 2.4) % 2.4; return [name === 'side' && (h.mode === 'out' ? u > 2.2 : g < .14) ? (beat < .53 ? 'push' : beat < .82 ? 'stride' : name) : name, flip]
+    }
+    GUESTS.unshift({ dots(t, out) {      // two fine lines stay in the ice until new snow has filled them
+      if (!track.cells.size) return
+      const age = Math.min(3, track.age / 225 | 0), key = [track.cells.size, age, ox, oy, rampKey].join(); if (key !== track.key) { track.key = key; const c = ink3(0, 8.4), a = [.27, .20, .14, .07][age] * ((live.alt ?? -9) > 1 ? 1.3 : 1); track.dots = [...track.cells.values()].map(([x, y]) => [x - ox, y - oy, 1, ...c, a]) }
+      for (const d of track.dots) out.push(d)
+    } })
+    GUESTS.push({
+      step(t, dt) {
+        h.next ??= t + (full() > .8 ? rand(300, 1500) : rand(900, 4200)); if (!dt) { h.mode = ''; return }
+        if (track.cells.size && h.mode !== 'in') { track.age += dt * (.2 + 6 * air.thick); if (track.age > 900) track.cells.clear() }
+        if (!h.mode) {
+          if (t < h.next) return; h.next = t + 60
+          if (want.hour < 16 && want.hour > 1 || live.cloud > .55 || air.thick > .25) return
+          const pts = place(); if (!pts) return; if (Math.random() > .5 + .5 * full()) { h.next = t + rand(1500, 3600); return }
+          if (may(t, 42)) { come(pts); h.next = t + rand(7200, 12600) } return
+        }
+        h.u += dt
+        if (h.mode === 'sit') { if (h.u > h.ear + .6) h.ear = h.u + rand(6, 19); if (air.thick > .35) h.stay -= 3 * dt; if (h.u > h.stay) leave(); return }
+        const left = h.way.long - h.s, g = clamp((h.s - h.way.from) / (h.way.long - h.way.from), 0, 1)
+        const to = h.mode === 'out' ? (h.u < 2.2 ? 0 : h.pace * .95) : Math.min(h.pace * (g < .17 ? 1 + .13 * Math.sin(h.u * 2.618) : .82), Math.max(1.2, left * .62)); h.v += (to - h.v) * Math.min(1, dt / (h.mode === 'out' ? 1.3 : .5)); h.s += h.v * dt
+        if (h.v > .3) { const { a, b } = pair(), feet = [a, b]; if (h.feet) feet.forEach(([x, y], i) => { const [p, q] = h.feet[i], n = Math.ceil(Math.max(Math.abs(x - p), Math.abs(y - q)) * 2); for (let j = 1; j <= n; j++) { const X = Math.round(mixf(p, x, j / n)), Y = Math.round(mixf(q, y, j / n)); if (what(X, Y) === 7) track.cells.set(Y * AW + X, [X, Y]) } }); h.feet = feet }
+        if (h.mode === 'in' && left < .8) Object.assign(h, { mode: 'sit', u: 0 }); else if (h.mode === 'out' && left < 1) h.mode = ''
+      },
+      dots(t, out) {
+        if (!h.mode) return
+        rope_.clear(); for (const d of cordDots) if (d[1] > 336 && d[0] < 345) rope_.add(Math.floor(d[1]) * AW + Math.floor(d[0]))
+        const two = pair(), mid = h.mode === 'sit' ? h.seat : h.way.at(h.s), hx = Math.round(mid[0]), hy = Math.round(mid[1]), light = clamp(.5 - 1.5 * (live.side ?? 0), 0, 1)
+        const who = ['b', 'a'].map(n => { const [x, y, deg] = two[n], [name, flip] = pose(n, deg, two.g); return { x: hx + Math.round(x - mid[0]), y: hy + Math.round(y - mid[1]), flip, cells: DRAWN[name][flip], less: n === 'b' ? 2.2 : 0 } }); if (who[0].y > who[1].y) who.reverse()
+        const tone = (q, c, less) => { const [m, l, r] = HARE_KEY[c]; return ink3(m, mixf(r, l, q) - (m ? 0 : less)) }
+        for (const w of who) for (const [x, y, c] of w.cells) { const d = 1 - y, Y = w.y + d, X = w.x + x + (d > 3 ? [0, 1, 0, -1][Y & 3] : 0); if (d < 12 && Y % 5 !== 4 && what(X, Y) === 7 && free(X, Y)) out.push([X - ox, Y - oy, 1, ...tone(light, c, w.less), d < 7 ? .24 : .12]) }
+        const stand = w => { const q = w.flip ? 1 - light : light; for (const [x, y, c] of w.cells) if (free(w.x + x, w.y + y)) out.push([w.x + x - ox, w.y + y - oy, 1, ...tone(q, c, w.less), 1]) }
+        stand(who[0])
+        if (h.mode === 'in' || (h.mode === 'sit' ? h.u < .9 : h.u > 1.6)) { const [p, q] = who, n = Math.max(Math.abs(q.x - p.x), Math.abs(q.y - p.y), 1); for (let i = 0; i <= n; i++) { const f = i / n, X = Math.round(mixf(p.x, q.x, f)), Y = Math.round(mixf(p.y, q.y, f) - 6 + 1.6 * (1 - (2 * f - 1) ** 2)); if (free(X, Y)) out.push([X - ox, Y - oy, 1, ...ink3(0, f > .5 ? 11.6 : 10), 1]) } }      // paw in paw
+        stand(who[1])
+      }
+    })
+    PLAY.hares = t => { may(t, 42); come(place() || NEAR) }; PLAY.haresgo = () => { if (h.mode === 'sit') h.stay = 0 }
+  }
+
+  /* ── the stories: recorded cell by cell in the workshop. Only material, tone and warmth are stored, the light of the hour comes from the scene ── */
+  {
+    const books = {}, prints = [], layers = [], drawn = { rest: 0, man: '', pose: -1, from: -1, mix: 1, step: 0 }      // layers: what was left behind, each with its own age and its own way to go
+    // What the snowman has been through is remembered from one day to the next: 0 none, 1 built, 2 a nose, 3 a scarf, 4 back from above, 5 the nose is gone, 6 two hares had it.
+    const saga = { step: 0, at: 0, last: {}, ...(cfg.saga || {}) }, keep = () => tell({ saga: { ...saga } }), since = () => (Date.now() - saga.at) / 1000
+    const inflate = async data => {
+      const raw = Uint8Array.from(atob(data), c => c.charCodeAt(0)), b = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()), v = new DataView(b.buffer); let p = 0
+      const parts = [4, 1, 4].map(wide => { const n = v.getUint16(p, true), inks = [...Array(n)].map((_, i) => b.subarray(p + 2 + i * wide, p + 2 + (i + 1) * wide)); p += 2 + n * wide; const long = v.getUint32(p, true), at_ = p + 4; p = at_ + long; return { inks, tape: b.subarray(at_, p) } })
+      return [...parts, JSON.parse(new TextDecoder().decode(b.subarray(p)))]
+    }
+    const open_ = name => books[name] ??= inflate(STORIES[name].data)
+    const turn = l => {      // one picture on: only what changes is written down
+      const num = () => { let v = 0, s = 0, c; do { c = l.tape[l.p++]; v += (c & 127) * 2 ** s; s += 7 } while (c > 127); return v }
+      let i = 0; for (let n = num(); n > 0; n--) { i += num(); const run = num(), ink = num(); for (let k = (run >> 1) + 1; k > 0; k--, i++) { if (ink) l.cells.set(i, l.inks[ink - 1]); else l.cells.delete(i); l.born?.set(i, l.i); l.hit?.(i) } } l.i++
+    }
+    const fresh = (l, born) => ({ ...l, p: 0, i: 0, cells: new Map(), born: born ? new Map() : null }), grain = k => hash2(k % AW, k / AW | 0)
+    // It begins when somebody can be seen in this window and ends when the last one has left it. What stands there from the first picture on comes before them.
+    // The swans pass before the moon of this hour, wherever it stands. So they are recorded without the wood, and it is put before them here: gaps too narrow for a bird count as closed.
+    let wood = null
+    const woods = () => {
+      if (wood) return wood; const H = 300; let a = new Uint8Array(AW * H); for (let i = 0; i < a.length; i++) a[i] = what(i % AW, i / AW | 0) !== 8 ? 1 : 0
+      for (let n = 0; n < 2; n++) { const b = a.slice(); for (let y = 1; y < H - 1; y++) for (let x = 440; x < AW - 1; x++) { const i = y * AW + x; if (!a[i] && a[i - 1] + a[i + 1] + a[i - AW] + a[i + AW] + a[i - AW - 1] + a[i - AW + 1] + a[i + AW - 1] + a[i + AW + 1] > 4) b[i] = 1 } a = b }
+      for (let y = 0; y < H; y++) { let last = -1; for (let x = 722; x < AW; x++) if (a[y * AW + x]) { if (last > 0 && x - last <= 15) a.fill(1, y * AW + last, y * AW + x); last = x } }
+      return wood = a
+    }
+    const FILM_MOON = [372, 132], onto = q => { const d = [Math.round(stars[0] - .5) - FILM_MOON[0], Math.round(stars[1] - .5) - FILM_MOON[1]]; return q.moon ? d : [0, 0] }
+    const moonrise = () => want.moon[3] > .8 && .5 - .5 * Math.cos(want.moon[2] * 6.28318) > .35 && stars[0] > ox + live.left * cols + 50 && stars[0] < 520 && stars[1] > oy + 14 && stars[0] - FILM_MOON[0] < ox + live.left * cols
+    const aloft_ = (cells, [dx, dy]) => {      // moved, cut by the wood, without the crumbs that would be left between two branches
+      const w = woods(), out = new Map(); let cut = 0
+      for (const [k, ink] of cells) { const x = k % AW + dx, y = (k / AW | 0) + dy; if (x < 0 || x >= AW || y < 0 || y >= 300) continue; if (w[y * AW + x]) cut++; else out.set(y * AW + x, ink) }
+      if (!cut) return out; const open = new Set(out.keys())
+      while (open.size) { const a = open.values().next().value, all_ = [a]; open.delete(a); for (let i = 0; i < all_.length; i++) for (const d of [-1, 1, -AW, AW, -AW - 1, -AW + 1, AW - 1, AW + 1]) if (open.delete(all_[i] + d)) all_.push(all_[i] + d); if (all_.length < 9) for (const k of all_) out.delete(k) }
+      return out
+    }
+    const span = (q, folk, ground, glow, [dx, dy]) => {
+      let stir = false; const e = { ...fresh(ground), hit: k => { stir ||= din(k) } }, f = fresh(folk, true), g = fresh(glow), l_ = ox + live.left * cols, r_ = ox + (1 - live.right) * cols, w = q.moon ? woods() : null, low_ = oy + rows * (1 - (1 - want.floor) * .31), din = k => { const x = k % AW + dx; return x >= l_ && x < r_ && (k / AW | 0) + dy < low_ &&      /* below that lies the bar of the app */ !(w && w[((k / AW | 0) + dy) * AW + x]) && !(q.ghost && what(x, k / AW | 0) !== 8) }; let a = -1, b = 0, sum = 0, all_ = 0, first = null
+      for (let i = 0; i < q.n; i++) {
+        turn(f); turn(g); stir = false; turn(e); let any = false, n = 0; const size = f.cells.size + g.cells.size
+        if (i % 6 === 0) { for (const l of [f, g]) for (const k of l.cells.keys()) if (din(k)) n++; sum += n; all_ += size; any = n > 0 } else { for (const l of [f, g]) { for (const k of l.cells.keys()) if (din(k)) { any = true; break } if (any) break } }
+        any ||= i > 0 && stir      // a shadow under the ice, a crack that closes: they belong to it too
+        if (any) { if (a < 0) { a = i; first = new Map(f.cells) } b = i }
+        if (first && i === a + 14) for (const k of first.keys()) if (q.moon || f.born.get(k) > 0) first.delete(k)      // whoever moved by then is no thing
+      }
+      return a < 0 ? null : { from: Math.max(0, a - 2), end: Math.min(q.n, b + 4), props: first || new Map(), share: sum / Math.max(1, all_) }
+    }
+    const MAN = k => { const x = k % AW, y = k / AW | 0; return x > 690 && x < 722 && y > 280 && y < 314 }, FOX = (k, m) => { const x = k % AW, y = k / AW | 0; return m === 4 && Math.abs(x - cfg.den[0]) < 12 && y > cfg.den[1] - 15 && y <= cfg.den[1] + 1 }
+    const world = new Map(), same_ = (a, b) => a && b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2], CAT = (k, m) => { const x = k % AW, y = k / AW | 0; return m === 4 && x > 662 && x < 692 && y > 262 && y < 284 }, NEST = k => { const x = k % AW, y = k / AW | 0; return x > cfg.den[0] - 22 && x < cfg.den[0] + 10 && y > cfg.den[1] - 20 }
+    inflate(WORLD).then(([folk]) => { const f = fresh(folk); turn(f); for (const e of f.cells) world.set(...e); put('world', paint_(world)) })      // the gnome's door, the bough, the hole of the bird house: they are there every day, not only for their story
+    inflate(TREE).then(([folk]) => { if (!saga.tree || Date.now() - saga.tree > 2592e5) return; const f = fresh(folk); turn(f); layers.push({ cells: new Map(f.cells), kind: 'room', by: 'baum', age: 0, stay: 0 }) })
+    const things = (cells, q) => { for (const [k, ink] of cells) if (q.man && MAN(k) || q.away?.includes('fox') && FOX(k, ink[0])) cells.delete(k); return cells }
+    const paint_ = (cells, keep_) => { const out = []; for (const [k, [m, q, w]] of cells) if (!keep_ || keep_(k)) out.push([k % AW, k / AW | 0, q, q, w, m, .5]); return out }
+    // the ground under them: darker by a shadow, printed by a foot, warmer by a lantern
+    const floor_ = (marks, lamps) => {
+      const g = new Map(), dark = clamp(1 - ramp.day * 1.4, 0, 1); for (const [k, v] of marks) g.set(k, [v, 0])
+      if (dark) for (const [lx, ly, rad, st] of lamps) for (let y = Math.round(ly - rad / 2); y <= ly + rad / 2; y++) for (let x = lx - rad; x <= lx + rad; x++) {
+        let q = 1 - Math.hypot((x - lx) / rad, (y - ly) * 2 / rad); if (q <= 0 || x < 0 || x >= AW || y < 0 || y >= AH) continue
+        q += (worn[0][at(x, y) + (x > lx ? 0 : 1)] / 17 - 8) * .055 + (Math.floor(x / 3) * 7 + y * 5) % 9 * .012      // light catches on the ridges and leaves the hollows blue
+        const w = (q > .62 ? 1 : q > .36 ? .55 : q > .2 ? .22 : 0) * st / 10 * dark, k = y * AW + x, had = g.get(k); if (w && (!had || had[1] < w)) g.set(k, [had ? had[0] : 0, w])
+      }
+      const out = []; for (const [k, [v, w]] of g) { const x = k % AW, y = k / AW | 0, j = at(x, y), m = Math.floor(worn[1][j] % 100 / 10), own = worn[0][j + 2] / 28, soft = m === 0 || m === 7; if (soft || w && m < 7) out.push([x, y, worn[0][j] / 17 + (soft ? v : 0), worn[0][j + 1] / 17 + (soft ? v : 0), Math.max(own, Math.min(4.6, own + w)), m, worn[1][j + 1] / 255]) }
+      return out
+    }
+    // what they left behind: prints fill up, a heap or a hole snows in grain by grain
+    const faint = () => { const sum = new Map(); for (const p of prints) { const f = p.age / 90; for (const [k, v] of p.cells) { const q = Math.sign(v) * Math.floor(Math.abs(v) * (1 - f) + (k * 7 % 11) / 11); if (q) sum.set(k, (sum.get(k) || 0) + q) } } return [...sum] }
+    // Things go the way such things go. Snow and ice snow in. What lies on the sleeping fox stays until it gets up, slides down and snows in there. What stands in a room stays until the lights go out.
+    const slide_ = cells => {      // where each cell comes to lie: straight down, three rows pressed into one
+      const cols_ = new Map(); let foot = 0; for (const k of cells.keys()) { const x = k % AW, y = k / AW | 0; foot = Math.max(foot, y); if (!cols_.has(x)) cols_.set(x, []); cols_.get(x).push(y) }
+      const to = new Map(); for (const [x, ys] of cols_) ys.sort((a, b) => b - a).forEach((y, i) => to.set(y * AW + x, foot - (i / 3 | 0))); return to
+    }
+    const rest_ = (t, dt) => {
+      if (!prints.length && !layers.length) { if (on.rest) put('rest', null); return }
+      for (const p of prints) p.age += dt * (1 + 6 * air.thick); for (let i = prints.length; i--;) if (prints[i].age > 90) prints.splice(i, 1)
+      const f = life.fox, up = !(tale.away.includes('fox')) && (!f.lies || f.now && /stand|crouch|stretch/.test(f.now.pose)), lights = Math.max(1 - clamp((lateOf(want.hour ?? 20) - .90) / .08, 0, 1), live.work); let quick = false
+      for (const l of layers) {
+        if (l.kind === 'fox') { if (up) { l.kind = 'snow'; l.age = 0; l.stay = 60; l.fall = 0; l.to = slide_(l.cells) } else continue }
+        if (l.kind === 'room') { if (pause.long && Date.now() - saga.tree > 2592e5) { l.gone = true; saga.tree = 0; keep() } continue }      // nobody clears a tree away overnight: it stands for days and goes while nobody looks
+        if (l.kind === 'tool') { if (lights < .06) { l.kind = 'snow'; l.age = 0 } continue }      // a shovel does not snow in: it leans there until the house has gone to bed
+        if (l.fall < 1) { l.fall = Math.min(1, l.fall + dt / .5); quick = true; if (l.fall === 1) { const m = new Map(); for (const [k, ink] of l.cells) m.set(l.to.get(k) * AW + k % AW, ink); l.cells = m; l.to = null } continue }
+        l.age += dt; if (l.age > l.stay + 150) l.gone = true
+      }
+      for (let i = layers.length; i--;) if (layers[i].gone) layers.splice(i, 1)
+      if (t < drawn.rest && !quick) return; drawn.rest = t + 2.5; const out = floor_(faint(), [])
+      for (const l of layers) { const u = clamp((l.age - l.stay) / 150, 0, 1); for (const [k, [m, q, w]] of l.cells) if (l.kind !== 'snow' || grain(k) >= u) out.push([k % AW, l.to ? Math.round(mixf(k / AW | 0, l.to.get(k), l.fall ** 2)) : k / AW | 0, q, q, w, m, .5]) }
+      put('rest', out)
+    }
+    // the snowman between his stories. When nobody looks he turns his head, and one day the snow has him back.
+    let poses = null; inflate(SNOWMAN.data).then(([folk, ground]) => { const f = fresh(folk), g = fresh(ground); poses = [...Array(SNOWMAN.n)].map(() => { turn(f); turn(g); return [new Map(f.cells), new Map(g.cells)] }) })
+    const stand_ = (dt = 0) => {
+      const s = saga.step, late = since(), busy = tale.on && STORIES[tale.on.name].man && !STORIES[tale.on.name].apart; if (!poses) return
+      if (s === 4 && late > 1200) { saga.step = 3; saga.back = 1; keep() }
+      const sink_ = s === 6 || s === 5 && late > 5 * 3600 ? Math.floor(Math.max(0, late - (s === 6 ? 900 : 5 * 3600)) / 60) : 0; drawn.sink = drawn.sink === undefined || pause.long ? sink_ : sink_ < drawn.sink ? sink_ : Math.min(sink_, drawn.sink + dt / 5); const sink = Math.floor(drawn.sink); if (sink > 21) { saga.step = 0; saga.back = 0; saga.at = Date.now(); drawn.sink = 0; keep() }
+      const pose = tale.ask?.pose >= 0 && !(tale.ask.wait > 14) ? tale.ask.pose : [-1, 0, 2, 4, 7, 6, 6][s], key = busy || !saga.step ? '' : pose + '/' + sink
+      if (!key) { if (drawn.man) put('man', null); drawn.man = ''; drawn.pose = -1; return }
+      if (pose !== drawn.pose) { drawn.from = drawn.pose; drawn.mix = drawn.from < 0 ? 1 : 0; drawn.slow = drawn.from === 7 ? 40 : 1.5; drawn.pose = pose }      // the wind carries one look away and leaves the other; the feelers go slowly
+      if (drawn.mix < 1) drawn.mix = Math.min(1, drawn.mix + dt / drawn.slow); const step = Math.floor(drawn.mix * 16), key_ = key + '/' + step; if (key_ === drawn.man) return; drawn.man = key_
+      const [now_, ground] = poses[pose], folk = new Map(); if (step > 15) for (const e of now_) folk.set(...e); else { for (const [k, ink] of now_) if (same_(poses[drawn.from][0].get(k), ink) || grain(k) < step / 16) folk.set(k, ink); for (const [k, ink] of poses[drawn.from][0]) if (!folk.has(k) && grain(k) >= step / 16) folk.set(k, ink) }
+      put('man', [...floor_([...ground].map(([k, [v]]) => [k, v - 8]), []), ...paint_(folk).filter(c => c[1] + sink <= 312).map(([x, y, ...c]) => [x, y + sink, ...c])])
+    }
+    const begin = (name, s, book) => {
+      const [folk, ground, glow, lamps] = book, q = STORIES[name]; tale.away = q.away || []; tale.ask = null
+      tale.on = { name, by: s.by, ghost: q.ghost, n: q.n, ms: q.ms, end: s.end, i: -1, from: now() - s.from * q.ms / 1000, folk: fresh(folk, true), ground: fresh(ground), glow: fresh(glow), lamps, sparks: [] }
+    }
+    // Before it starts everybody has to be in his place: the fox lies down, the cat leaves the window, the snowman looks the right way, and what must be there already snows into being.
+    const ask = async (name, wait = STORIES[name].prep ?? 20) => {
+      if (tale.on || tale.ask) return; const q = STORIES[name], a = tale.ask = { name, wait: 1e9, pose: q.man ? q.man[2] : -1 }
+      const book = await open_(name), by = onto(q), s = span(q, book[0], book[1], book[2], by); if (tale.ask !== a) return
+      if (!s || wait > 1 && s.share < (q.moon ? .4 : .6)) { tale.ask = null; plan.no[name] = plan.tick; plan.next = Math.min(plan.next, now() + 2); return }
+      things(s.props, q); s.by = by; Object.assign(a, { s, book, wait, whole: wait, shown: -1, patience: 120 })
+    }
+    const ready = (t, dt) => {
+      const a = tale.ask; if (!a.s) return; const q = STORIES[a.name], f = life.fox, foxy_ = q.away?.includes('fox'), cat = q.away?.includes('cat'); a.wait -= dt; a.patience -= dt
+      if (cat && life.cat.in && !life.cat.now && !life.cat.todo.length) life.cat.call = 'cat'
+      if (a.s.props.size) { const u = clamp((a.whole * .8 - a.wait) / Math.max(.1, a.whole * .7), 0, 1), step = Math.floor(u * 12); if (step !== a.shown) { a.shown = step; const ys = [...a.s.props.keys()].map(k => k / AW | 0), top = Math.min(...ys), high = Math.max(...ys) - top + 1, at_ = k => { const v = ((k / AW | 0) - top + grain(k)) / (high + 1); return q.grow === 'top' ? v : q.grow === 'foot' ? 1 - v : grain(k) }; put('tale', paint_(a.s.props, k => same_(world.get(k), a.s.props.get(k)) || at_(k) < step / 12)) } }
+      if (a.wait > 0) return
+      if (foxy_ && !(f.lies && !f.now && !f.todo?.length) || cat && life.cat.in || foxy_ && layers.some(l => l.kind === 'fox')) { if (a.patience < 0) { tale.ask = null; put('tale', null); plan.no[a.name] = plan.tick; plan.next = t + 30 } return }
+      begin(a.name, a.s, a.book)
+    }
+    const over = (t, s) => {
+      const q = STORIES[s.name]; if (s.ground.cells.size) prints.push({ cells: new Map([...s.ground.cells].filter(([k, ink]) => s.still?.get(k) !== ink).map(([k, [v]]) => [k, v - 8])), age: 0 })
+      const stay = new Map(); for (const [k, ink] of s.folk.cells) if (!q.moon && s.folk.born.get(k) <= s.i - 14 && !ink[3]) stay.set(k, ink); things(stay, q); drawn.rest = 0
+      for (const [k, ink] of stay) if (same_(world.get(k), ink) || q.away?.includes('cat') && CAT(k, ink[0])) stay.delete(k)      // what is always there, and she who sits there anyway
+      const mine = new Map(), snow = new Map(); for (const [k, ink] of stay) (q.leave === 'fox' && NEST(k) || q.leave === 'room' && k / AW < 288 || q.leave === 'tool' && ink[0] !== 0 && k / AW > 278 ? mine : snow).set(k, ink)
+      if (mine.size) layers.push({ cells: mine, kind: q.leave, by: s.name, age: 0, stay: 0 }); if (snow.size) layers.push({ cells: snow, kind: 'snow', age: 0, stay: q.stay ?? 40 })
+      if (q.leave === 'room') saga.tree = Date.now()
+      if (q.leave === 'room') Object.assign(life.cat, { in: true, todo: [], now: null, until: t + 60 })
+      if (q.man) { saga.step = q.man[1]; saga.at = Date.now() } saga.last[s.name] = Math.round(Date.now() / 1000); keep()
+      tale.on = null; tale.away = []; rest_(t, 0); stand_(); tale.off = 2; plan.next = t + rand(170, 380) * (plan.fresh > 9 ? 1.25 : plan.fresh > 4 ? 1.7 : 2.4)      // when nearly everything has been told, the lake rests longer
+    }
+    /* What comes next: by the light, by the hour, by what has happened to the snowman, and never what has just been seen. */
+    const plan = { next: null, no: {}, tick: 0, busy: 0, fresh: 9 }
+    const choose = () => {
+      const h = want.hour, a = live.alt ?? 0, bright = a > 0, part = !bright && a <= -9 ? 'n' : h > 9.2 && h < 14.6 ? 'd' : 'u', awake = h > 6.5 && h < 22.8, ago = n => Date.now() / 1000 - (saga.last[n] || 0), rest = q => (q.rare ?? 1) < .2 ? 72 : q.rare ? 6 : 3; plan.tick++      // hours before the same thing may be told again
+      const may_ = Object.keys(STORIES).filter(n => { const q = STORIES[n]; return (q.when.includes(part) || bright && q.man && n !== 'ufo') && (!q.folk || awake) && (!q.clear || live.cloud < .55 && air.thick < .15) && (!q.moon || moonrise()) && (!q.away?.includes('fox') || want.fox && life.fox.warm) && !(plan.no[n] > plan.tick - 6)
+        && (q.man ? saga.step === q.man[0] && since() > (q.after || 25) * 60 && !(n === 'ufo' && saga.back) : ago(n) > rest(q) * 3600) && !layers.some(l => l.by === n && l.kind !== 'snow') })
+      const pool = may_; plan.fresh = pool.length; if (!pool.length) return null
+      const heavy = pool.map(n => (STORIES[n].rare ?? 1) * (STORIES[n].man ? 2.5 : 1) * (ago(n) > 72000 ? 1.6 : 1)); let r = Math.random() * heavy.reduce((s, v) => s + v, 0); return pool[heavy.findIndex(v => (r -= v) <= 0)] ?? pool[0]
+    }
+    // A whale of light: only his shape is recorded. The threads that rise from his back, the shimmer that runs through him and his soft going from one stroke to the next are made here, out of the stuff of the aurora.
+    const spirit = (s, t, out) => {
+      const w = want.words, c_ = k / dpr, u = clamp((t - s.from) * 1000 / s.ms - s.i, 0, 1), was = s.was || s.glow.cells, quiet_ = (x, y) => w && x > w[0] / c_ - 3 && x < (w[0] + w[2]) / c_ + 3 && y > w[1] / c_ - 2 && y < (w[1] + w[3]) / c_ + 2 ? .5 : 1, clear_ = (x, y) => what(x, y) === 8 && Math.hypot(x + .5 - stars[0], y + .5 - stars[1]) > 11.2, lay = (x, y, r, g, b, a) => { a = Math.round(a * quiet_(x - ox, y - oy) * 11) / 11; if (a > .05 && clear_(x, y)) out.push([x - ox, y - oy, 1, r, g, b, a]) }
+      const run = x => { const a = x >> 1; return .5 + .5 * Math.sin(a * 1.7 + 2.4 * Math.sin(a * .29 + t * .45) - t * .5) }, thin = x => .62 + .38 * run(x) * (.55 + .45 * hash2(x >> 1, 7))
+      const body = (x, y, [r, g, b, a], share) => { const deep = clamp((y - (s.top.get(x) ?? y)) / 34, 0, 1), rim = a > 6; lay(x, y, r / 15 * (rim ? 1 : 1 - .30 * deep), g / 15 * (rim ? 1 : 1.06 - .26 * deep), b / 15 * (rim ? 1 : 1.04 - .10 * deep), a / 7 * share * (rim ? .94 : thin(x) * (1 - .34 * deep))) }
+      for (const [i_, ink] of s.glow.cells) { if (i_ >= 300 * AW) continue; const had = was.get(i_); body(i_ % AW, i_ / AW | 0, had ? [0, 1, 2, 3].map(i => mixf(had[i], ink[i], u)) : ink, had ? 1 : u) }
+      for (const [i_, ink] of was) if (i_ < 300 * AW && !s.glow.cells.has(i_)) body(i_ % AW, i_ / AW | 0, ink, 1 - u)
+      const step_t = clamp(t - (s.spun ?? t), 0, .2) * 30; s.spun = t; s.threads ??= new Map()      // threads grow and shrink, none stands there at once
+      for (const x of new Set([...s.top.keys(), ...s.threads.keys()])) {
+        const a = x >> 1, wave = .5 + .5 * Math.sin(a * .40 + t * .24 + 1.8 * Math.sin(a * .14 - t * .13)), top = s.top.get(x), goal = top === undefined ? 0 : (2 + 24 * wave ** 3 * (.4 + .6 * hash2(a, 3)) + 6 * hash2(a, 9)) * clamp(tale.lift * 1.4, 0, 1)
+        const th = s.threads.get(x) || { y: top, h: 0 }; th.h += clamp(goal - th.h, -step_t, step_t); if (top !== undefined) th.y = top; if (top === undefined && th.h < .5) { s.threads.delete(x); continue } s.threads.set(x, th); const y = th.y, h = Math.round(th.h)
+        for (let v = 1; v <= h; v++) { const f = 1 - v / (h + 1); lay(x, y - v, .16 + .10 * f, .46 + .24 * f, .47 + .09 * f, .62 * f ** 1.15 * thin(x)) }
+      }
+    }
+    GUESTS.push({ step(t, dt = 0) {
+      plan.next ??= t + rand(45, 110); rest_(t, dt); stand_(dt); pause.long = false; { const act = !!(tale.on || tale.ask?.s || t < (quiet.act || 0)); if (act !== drawn.act) tell({ busy: drawn.act = act }) } { const g = tale.on?.ghost && (t - tale.on.from) * 1000 / tale.on.ms < tale.on.n - 90 ? .95 : 0; tale.lift += clamp(g - tale.lift, -dt * .12, dt * .16) }      // the aurora swells before it takes a shape
+      if (want.work && !plan.busy && plan.next < t + 170) plan.next = Math.min(plan.next, t + rand(3, 9)); plan.busy = want.work      // a question has just been sent: that is when he looks up
+      if (tale.ask) ready(t, dt)
+      const s = tale.on; if (s || tale.ask?.s) tale.off = 0; else if (tale.off && !--tale.off) put('tale', null)      // the last picture stays until the fox and the cat are drawn in their places again
+      if (!s) { if (!tale.ask && t > plan.next && !cfg.still && air.thick < .5) { const n = choose(); plan.next = t + 40; if (n && may(t, 20 + STORIES[n].n * STORIES[n].ms / 1000, 20)) ask(n) } return }
+      const wide = [live.left, live.right, cols, ox].join(); if (s.wide !== wide) { if (s.wide && (Math.abs(live.left - s.was_[0]) + Math.abs(live.right - s.was_[1]) > .004 || cols !== s.was_[2])) s.end = s.n; s.wide = wide; s.was_ = [live.left, live.right, cols] }      // the window has grown: whoever stands there now walks on to the end
+      const i = Math.floor((t - s.from) * 1000 / s.ms); if (i >= s.end) { over(t, s); return }
+      if (i <= s.i) return; if (s.ghost) s.was = new Map(s.glow.cells); for (; s.i < i; s.i++) { turn(s.ground); turn(s.folk); turn(s.glow) }
+      s.still ??= new Map([...s.ground.cells].filter(([k]) => STORIES[s.name].away?.includes('fox') && Math.abs(k % AW - cfg.den[0]) < 20 && k / AW > cfg.den[1] - 6))      // the sleeping fox has no shadow of its own here, so none may spring up under it
+      const out = floor_([...s.ground.cells].filter(([k, ink]) => s.still.get(k) !== ink).map(([k, [v]]) => [k, v - 8]), s.lamps[i] || []); s.sparks = []
+      for (const [k, [m, q, w, d]] of (STORIES[s.name].moon ? aloft_(s.folk.cells, s.by) : s.folk.cells)) d ? s.sparks.push([k % AW, k / AW | 0, 1, ...ink3(m, q, w), 1 - d / 4]) : out.push([k % AW, k / AW | 0, q, q, w, m, .5])
+      if (s.ghost) { s.top = new Map(); for (const k of s.glow.cells.keys()) { const x = k % AW, y = k / AW | 0; if (y < 300 && !(s.top.get(x) <= y)) s.top.set(x, y) } }
+      for (const [k, [r, g, b, a]] of s.glow.cells) if (!s.ghost || k >= 300 * AW) s.sparks.push([k % AW, k / AW | 0, 1, r / 15, g / 15, b / 15, a / 7])
+      put('tale', out)
+    }, dots(t, out) { if (!tale.on) return; if (tale.on.ghost) spirit(tale.on, t, out); for (const [x, y, ...ink] of tale.on.sparks) out.push([x - ox, y - oy, ...ink]) } })
+    for (const name in STORIES) PLAY[name] = t => { const q = STORIES[name]; may(t, q.n * q.ms / 1000); tale.on = tale.ask = null; tale.away = []; put('tale', null); if (q.man) { saga.step = q.man[0]; saga.at = Date.now() } ask(name, 1) }
+    PLAY.story = t => { plan.next = t }; PLAY.gone = () => { layers.length = prints.length = 0; drawn.rest = 0; put('rest', null) }
+  }
+
   /* ── two bullfinches by day: in from the edge of the picture in the morning, away again before dark ── */
   {
     const born = { t: null }, B = life.birds, rim = right => right ? ox + (1 - live.right) * cols + 9 : ox + live.left * cols - 9
@@ -659,7 +914,7 @@ const homes = () => { if (ramp.day > .5) return 0; const h = clamp(want.hour, 0,
     }
     GUESTS.push({
       step(t, dt) {
-        born.t ??= t; const day = day_() || t < (born.stay || 0)
+        born.t ??= t; const off = STORIES[(tale.on || tale.ask)?.name]?.away?.includes('finch'), day = !off && (day_() || t < (born.stay || 0))      // three of their kind have business at the feeder: these two make room
         B.forEach((b, i) => {
           const other = B[1 - i], name = 'bird' + i; life[name] ??= { pose: '' }
           if (!dt || t - born.t < 3) { if (!b.fly && !b.at && day) { const all = spots(b, other); if (all.length) settle(b, t, all[Math.random() * all.length | 0]) } else if (!dt && !day) b.at = b.fly = null }
@@ -996,7 +1251,7 @@ const homes = () => { if (ramp.day > .5) return 0; const h = clamp(want.hour, 0,
       gl.bindFramebuffer(gl.FRAMEBUFFER, fW); gl.viewport(0, 0, 555, 311); gl.useProgram(breeze.p); gl.uniform1i(breeze.u.uB, 4); gl.uniform1i(breeze.u.uNoise, 1); gl.uniform1f(breeze.u.uTime, t % 10000); gl.uniform1fv(breeze.u.uBlow, blow); gl.uniform1i(breeze.u.uReach, Math.max(...blow) > .02 ? 4 : 1); gl.bindVertexArray(flat); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
       gl.bindFramebuffer(gl.FRAMEBUFFER, fA); gl.viewport(0, 0, cols, rows); gl.useProgram(scene.p); const u = scene.u
       gl.uniform1i(u.uA, 0); gl.uniform1i(u.uB, 4); gl.uniform1i(u.uLut, 5); gl.uniform1i(u.uNoise, 1); gl.uniform2i(u.uGrid, cols, rows); gl.uniform2i(u.uOrg, ox, oy)
-      const num = { uTime: t % 10000, uSky: live.sky, uLoad: live.load, uWork: live.work, uLamp: live.lamp, uFire: live.fire, uDark: ramp.dark, uDay: ramp.day, uSide: live.side ?? want.side, uShine: live.shine, uGloom: live.gloom, uCloud: live.cloud, uTrain: life.train.x, uPass: life.pass.x, uPace: life.pass.dir || 1, uMist: live.mist, uPale: want.pale, uVillage: want.village || 0, uGust: gust(t), uThick: air.thick * Math.min(1, live.fall * 1.6), uBuild: build_ >= 3.2 ? 2 : 1 - (1 - build_ / 3.2) ** 1.25 }
+      const num = { uTime: t % 10000, uSky: live.sky, uLoad: Math.max(live.load, tale.lift), uWork: live.work, uLamp: live.lamp, uFire: live.fire, uDark: ramp.dark, uDay: ramp.day, uSide: live.side ?? want.side, uShine: live.shine, uGloom: live.gloom, uCloud: live.cloud, uTrain: life.train.x, uPass: life.pass.x, uPace: life.pass.dir || 1, uMist: live.mist, uPale: want.pale, uVillage: want.village || 0, uGust: gust(t), uThick: air.thick * Math.min(1, live.fall * 1.6), uBuild: build_ >= 3.2 ? 2 : 1 - (1 - build_ / 3.2) ** 1.25 }
       for (const n in num) if (u[n]) gl.uniform1f(u[n], num[n])
       gl.uniform1f(u.uHomes, homes())
       gl.uniform1f(u.uWho, life.pass.who || 0); gl.uniform1f(u.uStill, life.pass.still || 0)
@@ -1019,7 +1274,7 @@ const homes = () => { if (ramp.day > .5) return 0; const h = clamp(want.hour, 0,
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fA); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fB); gl.blitFramebuffer(0, 0, cols, rows, 0, 0, cols, rows, gl.COLOR_BUFFER_BIT, gl.NEAREST)
     gl.bindFramebuffer(gl.FRAMEBUFFER, fB); gl.viewport(0, 0, cols, rows); const list = []; burn(t); flames(list); crumbs(list); fest(t, list); wings(t, list); if (build_ >= 3.2) for (const guest of GUESTS) guest.dots?.(t, list); snow(t, list); if (list.length) points(list)
     // The veil is worked out once for each cell, and only the finished picture is made large: on a big screen that is a small part of the work.
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fC); gl.viewport(0, 0, cols, rows); gl.useProgram(last_.p); gl.uniform1i(last_.u.uTex, 3); gl.uniform1f(last_.u.uCell, 1); gl.uniform1f(last_.u.uHigh, rows); gl.uniform1f(last_.u.uDim, Math.max(0, live.dim)); gl.uniform1f(last_.u.uPale, want.pale); gl.uniform1f(last_.u.uBar, 56 * dpr / k); gl.uniform3fv(last_.u.uVeil, want.veil); gl.uniform2i(last_.u.uGrid, cols, rows)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fC); gl.viewport(0, 0, cols, rows); gl.useProgram(last_.p); gl.uniform1i(last_.u.uTex, 3); gl.uniform1f(last_.u.uCell, 1); gl.uniform1f(last_.u.uHigh, rows); gl.uniform1f(last_.u.uDim, Math.max(0, live.dim)); gl.uniform1f(last_.u.uEmber, Math.max(0, live.ember)); gl.uniform1f(last_.u.uPale, want.pale); gl.uniform1f(last_.u.uBar, 56 * dpr / k); gl.uniform3fv(last_.u.uVeil, want.veil); gl.uniform2i(last_.u.uGrid, cols, rows)
     gl.bindVertexArray(flat); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fC); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null); gl.blitFramebuffer(0, 0, cols, rows, 0, canvas.height - rows * k, cols * k, canvas.height, gl.COLOR_BUFFER_BIT, gl.NEAREST); gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.viewport(0, canvas.height - rows * k, cols * k, rows * k); fallen(t)      // snow falls in front of the veil and knows for itself where words stand
@@ -1042,15 +1297,17 @@ const homes = () => { if (ramp.day > .5) return 0; const h = clamp(want.hour, 0,
   const cost = { frames: 0, ms: 0 }
   // Between two pictures it naps instead of asking at every turn of the screen. If they keep coming late, the machine has other work: then half as many are enough for a while.
   let nap = 0, late = 1, easy = 0
-  const halt = () => { clearTimeout(nap); cancelAnimationFrame(timer); timer = 0 }, rate = n => build_ < 3.2 ? 60 : cfg.fps * want.pace * (n < easy ? .5 : 1)
-  const settle_ = () => { if (live.ox !== null && (aim() !== ox || tilt() !== oy)) frame(); live.dim = want.dim; live.mist = want.words ? 1 : 0; live.work = want.work; live.load = want.load; live.fire = want.fire; live.alt = want.alt; live.eve = want.eve; live.side = want.side; live.left = want.left; live.right = want.right;  live.shine = want.shine; live.gloom = want.gloom; live.cloud = want.cloud; live.lamp = 1; if (want.air) Object.assign(air, want.air); build_ = 9; for (let i = 0; i < 25; i++) lit[i] = i < want.lit ? 1 : 0; live_(now(), 0) }
+  const halt = () => { pause.at ??= raw(); clearTimeout(nap); cancelAnimationFrame(timer); timer = 0 }, rate = n => build_ < 3.2 ? 60 : cfg.fps * want.pace * (n < easy ? .5 : 1)
+  const settle_ = () => { if (live.ox !== null && (aim() !== ox || tilt() !== oy)) frame(); live.dim = live.half = live.ember = want.dim; live.mist = want.words ? 1 : 0; live.work = want.work; live.load = want.load; live.fire = want.fire; live.alt = want.alt; live.eve = want.eve; live.side = want.side; live.left = want.left; live.right = want.right;  live.shine = want.shine; live.gloom = want.gloom; live.cloud = want.cloud; live.lamp = 1; if (want.air) Object.assign(air, want.air); build_ = 9; for (let i = 0; i < 25; i++) lit[i] = i < want.lit ? 1 : 0; live_(now(), 0) }
   const tick = () => {
-    const n = performance.now(), each = 1000 / rate(n); if (n - last < each - 3) { timer = requestAnimationFrame(tick); return }
+    goOn(); const n = performance.now(), each = 1000 / rate(n); if (n - last < each - 3) { timer = requestAnimationFrame(tick); return }
     if (build_ >= 3.2 && n > easy) { late += (Math.min(6, (n - last) / each) - late) * .02; if (late > 1.6) { late = 1; easy = n + 9e4; tell({ easy: true }) } }
     timer = -1; nap = setTimeout(() => { timer = requestAnimationFrame(tick) }, Math.max(0, each - 12))
     const dt = Math.min(.1, (n - last) / 1000), ease = s => 1 - Math.exp(-dt / s), t = now(); last = n
-    if (live.dim < 0) live.dim = want.dim; if (live.alt === null) { live.alt = want.alt; live.eve = want.eve; live.side = want.side; live.shine = want.shine; live.gloom = want.gloom; live.cloud = want.cloud }
-    live.dim += (want.dim - live.dim) * ease(.35); live.fall += (want.fall - live.fall) * ease(want.fall > live.fall ? .9 : 1.8); live.work += (want.work - live.work) * ease(1.6)
+    if (live.dim < 0) live.dim = live.half = live.ember = want.dim; if (live.alt === null) { live.alt = want.alt; live.eve = want.eve; live.side = want.side; live.shine = want.shine; live.gloom = want.gloom; live.cloud = want.cloud }
+    { const down = want.dim < live.dim      // the light is turned down softly: first the cold light of sky and snow, windows and fire glow on for a moment; on the way back they are the first
+      live.half += (want.dim - live.half) * ease(down ? .2 : .38); live.dim += (live.half - live.dim) * ease(down ? .26 : .55); live.ember += (live.half - live.ember) * ease(down ? .85 : .2) }
+    live.fall += (want.fall - live.fall) * ease(want.fall > live.fall ? .9 : 1.8); live.work += (want.work - live.work) * ease(1.6)
     live.load += (want.load - live.load) * ease(5); live.sky += dt * (.62 + .95 * live.load); live.fire += (want.fire - live.fire) * ease(want.fire > live.fire ? 2.6 : 5); live.kick *= Math.exp(-dt / 2.2); live.alt += (want.alt - live.alt) * ease(.8); live.eve = (live.eve ?? want.eve) + (want.eve - (live.eve ?? want.eve)) * ease(.8)
     if (Math.abs(live.ox - aim()) > .4) { live.ox += (aim() - live.ox) * ease(.16); const to = Math.round(live.ox); if (to !== ox) { ox = to; lastScene = -1 } }      // a panel opens: the view slides along with it
     if (Math.abs(live.oy - tilt()) > .4) { live.oy += clamp((tilt() - live.oy) * ease(.55), -.9, .9); const to = Math.round(live.oy); if (to !== oy) { oy = to; lastScene = -1 } }
@@ -1085,7 +1342,7 @@ const homes = () => { if (ramp.day > .5) return 0; const h = clamp(want.hour, 0,
     },
     again() { build_ = hand_ = alight = 0; easel = null; live.lamp = 0; for (let i = first; i < laid; i++) tread(i, false); first = laid = 0; want.steps = 0; lit.fill(0); heatmap.fill(0) },
     land(data) { landing = data },
-    hold(on_) { cfg.held = on_; halt(); if (on_) { live.dim = want.dim; draw(true) } else { last = performance.now(); tick() } },
+    hold(on_) { cfg.held = on_; halt(); if (on_) { live.dim = live.half = live.ember = want.dim; draw(true) } else { last = performance.now(); tick() } },
     play(what) { const t = now(); quiet.till = 0; PLAY[what]?.(t); if (what === 'again') { build_ = hand_ = alight = 0; easel = null; live.lamp = 0; lit.fill(0); heatmap.fill(0) } if (what === 'train') life.train.next = t; if (what === 'slide') life.slide.next = t; if (what === 'pass') life.pass.next = t; if (what === 'look') life.was = -1 },
     bench() { const px = new Uint8Array(4), run = (n, f) => { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const a = performance.now(); for (let i = 0; i < n; i++) f(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return (performance.now() - a) / n }; draw(true); tell({ bench: { full: run(200, () => draw(true)), flakes: run(200, () => { lastScene = now(); draw(false) }), size: [canvas.width, canvas.height], grid: [cols, rows, k] } }) },
     peek() { draw(true); const px = new Uint8Array(4), out = []; for (const [x, y] of [[.5, .9], [.3, .6], [.7, .3], [.5, .1]]) { gl.readPixels(canvas.width * x | 0, canvas.height * y | 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); out.push([...px.slice(0, 3)].join(',')) } tell({ peek: out, size: [canvas.width, canvas.height] }) },

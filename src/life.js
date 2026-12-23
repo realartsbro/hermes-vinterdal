@@ -967,6 +967,186 @@ const mooseCells = (high, step, head, crowned, rest = 0) => {      // [x, y, let
 }
 const PUFFS = [['.x', 'xx'], ['.xx.', 'xxxx', '.xx.'], ['..xx.', 'xxxxx', '.xx.x', '..x..'], ['.x..x.', 'x.xx..', '..x..x', '...x..']]      // a breath in the cold
 
+// Two mountain hares: white in winter, only the tips of the ears stay black. They stand on their hind paws; side looks right, sit, ear and lean are seen from behind.
+// [material, tone with the light from the left, tone with the light from the right]
+const HARE_KEY = { w: [0, 12.6, 12.2], W: [0, 14, 13.6], s: [0, 9.4, 11], d: [0, 7, 8.6], k: [4, 0, 0], n: [2, 2, 2] }
+const HARE = {
+  side: `
+..k.k......
+..w.d......
+..ww.d.....
+...w.dd....
+...wwwww...
+...wwwwkw..
+...wwwwwwn.
+...swwwws..
+...wwwww...
+..wwwwwws..
+.wwwwwwss..
+WWwwwwwss..
+WWwwwwss...
+..swwsss...
+....sss....
+....sssss..`,
+  push: `
+..k.k......
+..w.d......
+..ww.d.....
+...w.dd....
+...wwwww...
+...wwwwkw..
+...wwwwwwn.
+...swwwws..
+...wwwww...
+..wwwwwws..
+.wwwwwwss..
+WWwwwwwss..
+WWwwwwss...
+.dsswsss...
+dd..sss....
+d...sssss..`,
+  stride: `
+..k.k......
+..w.d......
+..ww.d.....
+...w.dd....
+...wwwww...
+...wwwwkw..
+...wwwwwwn.
+...swwwws..
+...wwwww...
+..wwwwwws..
+.wwwwwwss..
+WWwwwwwss..
+WWwwwwss...
+..ddwsss...
+..d.sss....
+.dd.sssss..`,
+  quarter: `
+..k..k...
+..w..d...
+..ww.dd..
+...w.dd..
+..wwwwww.
+..wwkwwk.
+..wwwwnw.
+...wwwws.
+..wwwwww.
+.wwwwwws.
+.wwwwwss.
+.wwwwwss.
+.swwwsss.
+..ss.sss.
+..ss.ssss`,
+  front: `
+.k....k.
+.w....w.
+.ww..ww.
+..wd.wd.
+.wwwwww.
+.wkwwkw.
+.wwsdww.
+..wwwws.
+.wwwwww.
+wwwwwwws
+wwwwwwss
+.wwwwws.
+.swwsss.
+.ss..ss.
+.ss..ss.`,
+  away: `
+..k..k...
+..w..w...
+..ww.ww..
+...w.ws..
+..wwwwww.
+..wwwwwwk
+..wwwwwww
+...wwwws.
+..wwwwww.
+.wwwwwws.
+.wwwwwss.
+WWWwwwss.
+WWWwwsss.
+..ss.sss.
+..ss.sss.`,
+  back: `
+.k....k.
+.w....w.
+.ww..ww.
+..ww.ww.
+.wwwwww.
+.wwwwww.
+.wwwwws.
+..wwwws.
+.wwwwww.
+wwwwwwws
+wwWWWwss
+.wWWWws.
+.swwwss.
+.ss..ss.
+.ss..ss.`,
+  crouch: `
+.k....k..
+.w....w..
+.ww..ww..
+..ww.ww..
+.wwwwww..
+.wwwwww..
+.wwwwws..
+..wwwws..
+.wwwwwww.
+wwwwwwwws
+wwwWWWwss
+wswWWWsss
+.ssssssd.`,
+  sit: `
+..k....k..
+..w....w..
+..ww..ww..
+...ww.ww..
+..wwwwww..
+..wwwwww..
+..wwwwws..
+...wwwws..
+..wwwwwww.
+.wwwwwwwss
+wwwwwwwwss
+wwwWWWwsss
+swwWWWssss
+.sssssssd.`,
+  ear: `
+..k.......
+..w.......
+..ww..wwk.
+...ww.wd..
+..wwwwww..
+..wwwwww..
+..wwwwws..
+...wwwws..
+..wwwwwww.
+.wwwwwwwss
+wwwwwwwwss
+wwwWWWwsss
+swwWWWssss
+.sssssssd.`,
+  lean: `
+...........
+...k.......
+...ww..wk..
+....ww.wd..
+...wwwwww..
+..wwwwwww..
+..wwwwwws..
+...wwwwws..
+..wwwwwww..
+.wwwwwwwss.
+wwwwwwwwwss
+wwwWWWwwsss
+swwWWWsssss
+.sssssssdd.`
+}
+
 /* ── the feasts: a sleigh, far off. An animal is a head with antlers, a lit back and four legs that can be told apart. ──
  * [material, tone, tone against the moon] */
 const SLED_KEY = { a: [0, 9, 0], b: [2, 9, 0], r: [0, 11, 1], c: [2, 11, 1], l: [2, 10, 0], d: [2, 7, 1], h: [5, 6, 1], f: [4, 9, 3], w: [0, 12, 3], s: [2, 8, 1], S: [0, 9, 2], k: [5, 3, 0], g: [6, 6, 2], u: [0, 10, 0], v: [0, 6, 0], z: [0, 8, 2] }

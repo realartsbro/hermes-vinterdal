@@ -8,7 +8,7 @@
   The lamps, the fire and the northern lights show what Hermes and your machine are doing,
   and snow settles on the message box.
 
-  <sub>FOR <a href="https://github.com/NousResearch/hermes-agent">HERMES DESKTOP</a> &nbsp;·&nbsp; COMMUNITY THEME &nbsp;·&nbsp; VERSION 0.1.1</sub>
+  <sub>FOR <a href="https://github.com/NousResearch/hermes-agent">HERMES DESKTOP</a> &nbsp;·&nbsp; COMMUNITY THEME &nbsp;·&nbsp; VERSION 0.2.0</sub>
 
 </div>
 
@@ -36,7 +36,7 @@ https://github.com/realartsbro/hermes-vinterdal
 
 ## Night and day
 
-Vinterdal follows your Hermes light/dark setting, and the sky follows your clock.
+Vinterdal follows your Hermes light/dark setting, and the sky follows your clock. An empty chat shows the whole scene. Start typing and the light goes down, windows and fire last.
 
 | [![Evening in the dark mode, big slow flakes](media/evening.png)](media/evening.png) | [![Noon in the light mode](media/noon.png)](media/noon.png) |
 |:---:|:---:|
@@ -54,6 +54,17 @@ Vinterdal follows your Hermes light/dark setting, and the sky follows your clock
 | Brighter windows | Hermes is answering |
 | Footprints on the jetty | messages you sent |
 
+## Small stories
+
+| ![A man fishing through a hole in the ice, a cat sitting on the other side of it](media/fishing.png) | ![Northern lights over the lake, in the shape of a whale](media/whale.png) |
+|:---:|:---:|
+
+Every now and then something happens out there. There are 28 little stories: some only by day, some only after dark, and a few you will rarely see.
+
+- **They leave traces.** Footprints fill with snow, holes freeze over, and what somebody forgot snows in.
+- **The snowman has a life of his own**, and he remembers it when you restart Hermes.
+- **Nothing to click, nothing to miss.** No sounds, no pop-ups.
+
 ## The snow
 
 ![The message box with a drift along its top edge and a path pushed clear by the pointer](media/snow.png)
@@ -62,11 +73,11 @@ Vinterdal follows your Hermes light/dark setting, and the sky follows your clock
 - **Push it** slowly and it heaps up in front of the pointer. Sweep it and it flies.
 - **Press and hold** for a snowball. Let go to throw it.
 
-The weather changes every few minutes, and a few neighbours come and go in their own time.
+The weather changes every few minutes.
 
 ## Good to know
 
-- **Easy on the machine.** The scene is drawn by a background worker, usually at 30 pictures a second. It comes to rest after four quiet minutes, 25 seconds after you switch to another window, and while the window is hidden.
+- **Easy on the machine.** The scene is drawn by a background worker, usually at 30 pictures a second. It comes to rest after four quiet minutes, or 25 seconds after you switch to another window. If somebody is on the way out there, they get to finish first. While the window is hidden it stops at once.
 - **Calm when you ask for it.** With your system's reduced-motion setting on, the picture stands still.
 - **No third-party services.** Vinterdal only asks the Hermes it runs in how busy things are.
 - **More to try.** Press <kbd>Ctrl</kbd> <kbd>K</kbd> and type `vinterdal`: snowfall on or off, change the weather, watch a day go by.
