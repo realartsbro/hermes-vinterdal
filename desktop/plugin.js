@@ -52,7 +52,7 @@
 import { host, PALETTE_AREA, THEMES_AREA } from '@hermes/plugin-sdk'
 
 const NAME = 'vinterdal'
-const VERSION = '0.2.0'
+const VERSION = '0.2.1'
 
 /* ═════════════════════════ the scene (runs in a worker) ═════════════════════════ */
 function winterSky() {
@@ -2717,7 +2717,7 @@ const homes = () => { if (ramp.day > .5) return 0; const h = clamp(want.hour, 0,
     inflate(WORLD).then(([folk]) => { const f = fresh(folk); turn(f); for (const e of f.cells) world.set(...e); put('world', paint_(world)) })      // the gnome's door, the bough, the hole of the bird house: they are there every day, not only for their story
     inflate(TREE).then(([folk]) => { if (!saga.tree || Date.now() - saga.tree > 2592e5) return; const f = fresh(folk); turn(f); layers.push({ cells: new Map(f.cells), kind: 'room', by: 'baum', age: 0, stay: 0 }) })
     const things = (cells, q) => { for (const [k, ink] of cells) if (q.man && MAN(k) || q.away?.includes('fox') && FOX(k, ink[0])) cells.delete(k); return cells }
-    const paint_ = (cells, keep_) => { const out = []; for (const [k, [m, q, w]] of cells) if (!keep_ || keep_(k)) out.push([k % AW, k / AW | 0, q, q, w, m, .5]); return out }
+    const paint_ = (cells, keep_) => { const out = []; for (const [k, [m, q, w]] of cells) if (!keep_ || keep_(k)) out.push([k % AW, k / AW | 0, q, q, m === 4 ? 0 : w, m, .5]); return out }
     // the ground under them: darker by a shadow, printed by a foot, warmer by a lantern
     const floor_ = (marks, lamps) => {
       const g = new Map(), dark = clamp(1 - ramp.day * 1.4, 0, 1); for (const [k, v] of marks) g.set(k, [v, 0])
@@ -2749,7 +2749,7 @@ const homes = () => { if (ramp.day > .5) return 0; const h = clamp(want.hour, 0,
       }
       for (let i = layers.length; i--;) if (layers[i].gone) layers.splice(i, 1)
       if (t < drawn.rest && !quick) return; drawn.rest = t + 2.5; const out = floor_(faint(), [])
-      for (const l of layers) { const u = clamp((l.age - l.stay) / 150, 0, 1); for (const [k, [m, q, w]] of l.cells) if (l.kind !== 'snow' || grain(k) >= u) out.push([k % AW, l.to ? Math.round(mixf(k / AW | 0, l.to.get(k), l.fall ** 2)) : k / AW | 0, q, q, w, m, .5]) }
+      for (const l of layers) { const u = clamp((l.age - l.stay) / 150, 0, 1); for (const [k, [m, q, w]] of l.cells) if (l.kind !== 'snow' || grain(k) >= u) out.push([k % AW, l.to ? Math.round(mixf(k / AW | 0, l.to.get(k), l.fall ** 2)) : k / AW | 0, q, q, m === 4 ? 0 : w, m, .5]) }
       put('rest', out)
     }
     // the snowman between his stories. When nobody looks he turns his head, and one day the snow has him back.
@@ -2829,7 +2829,7 @@ const homes = () => { if (ramp.day > .5) return 0; const h = clamp(want.hour, 0,
       if (i <= s.i) return; if (s.ghost) s.was = new Map(s.glow.cells); for (; s.i < i; s.i++) { turn(s.ground); turn(s.folk); turn(s.glow) }
       s.still ??= new Map([...s.ground.cells].filter(([k]) => STORIES[s.name].away?.includes('fox') && Math.abs(k % AW - cfg.den[0]) < 20 && k / AW > cfg.den[1] - 6))      // the sleeping fox has no shadow of its own here, so none may spring up under it
       const out = floor_([...s.ground.cells].filter(([k, ink]) => s.still.get(k) !== ink).map(([k, [v]]) => [k, v - 8]), s.lamps[i] || []); s.sparks = []
-      for (const [k, [m, q, w, d]] of (STORIES[s.name].moon ? aloft_(s.folk.cells, s.by) : s.folk.cells)) d ? s.sparks.push([k % AW, k / AW | 0, 1, ...ink3(m, q, w), 1 - d / 4]) : out.push([k % AW, k / AW | 0, q, q, w, m, .5])
+      for (const [k, [m, q, w, d]] of (STORIES[s.name].moon ? aloft_(s.folk.cells, s.by) : s.folk.cells)) d ? s.sparks.push([k % AW, k / AW | 0, 1, ...ink3(m, q, w), 1 - d / 4]) : out.push([k % AW, k / AW | 0, q, q, m === 4 ? 0 : w, m, .5])
       if (s.ghost) { s.top = new Map(); for (const k of s.glow.cells.keys()) { const x = k % AW, y = k / AW | 0; if (y < 300 && !(s.top.get(x) <= y)) s.top.set(x, y) } }
       for (const [k, [r, g, b, a]] of s.glow.cells) if (!s.ghost || k >= 300 * AW) s.sparks.push([k % AW, k / AW | 0, 1, r / 15, g / 15, b / 15, a / 7])
       put('tale', out)
@@ -4168,6 +4168,10 @@ ${T}[data-shell='portal'] {
   }
 }
 ${T} [data-slot="statusbar"] { background-color: var(--ui-bg-chrome) !important; }
+/* The strip with the tabs and the window buttons is held back a little against the scene below it, at every hour and also over an empty chat. Hermes leaves it clear. */
+${T} { --winter-strip: rgb(3 5 12 / .42); }
+${T}:not(.dark) { --winter-strip: rgb(238 243 248 / .36); }
+${T} [data-tree-group]:not([data-zone-page], [data-zone-pane='sessions'], [data-zone-pane='files'], [data-zone-pane='review'], [data-zone-pane^='preview-tile']) > [data-panel-header] { background-color: var(--winter-strip) !important; }
 ${T} [data-slot="sidebar"] { background-color: color-mix(in srgb, var(--ui-bg-chrome) var(--winter-veil), transparent) !important; }
 
 @container chat-stage (min-height: 34rem) {

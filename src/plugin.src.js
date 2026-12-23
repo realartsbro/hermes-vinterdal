@@ -265,6 +265,10 @@ ${T}[data-shell='portal'] {
   }
 }
 ${T} [data-slot="statusbar"] { background-color: var(--ui-bg-chrome) !important; }
+/* The strip with the tabs and the window buttons is held back a little against the scene below it, at every hour and also over an empty chat. Hermes leaves it clear. */
+${T} { --winter-strip: rgb(3 5 12 / .42); }
+${T}:not(.dark) { --winter-strip: rgb(238 243 248 / .36); }
+${T} [data-tree-group]:not([data-zone-page], [data-zone-pane='sessions'], [data-zone-pane='files'], [data-zone-pane='review'], [data-zone-pane^='preview-tile']) > [data-panel-header] { background-color: var(--winter-strip) !important; }
 ${T} [data-slot="sidebar"] { background-color: color-mix(in srgb, var(--ui-bg-chrome) var(--winter-veil), transparent) !important; }
 
 @container chat-stage (min-height: 34rem) {
